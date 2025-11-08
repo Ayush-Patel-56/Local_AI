@@ -1,16 +1,50 @@
 {
-  "name": "frontend",
+  "name": "local-ai",
   "version": "1.0.0",
-  "description": "",
+  "description": "Truly AI - Local AI Assistant",
   "main": "main.js",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "build": "electron-builder"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "author": "Your Name",
+  "license": "MIT",
   "type": "commonjs",
-  "dependencies": {
-    "electron": "^39.1.1"
+  "devDependencies": {
+    "electron": "^39.1.1",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.trulyai.desktop",
+    "productName": "Truly AI",
+    "directories": {
+      "buildResources": "assets",
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*",
+      "utils/**/*",
+      "../backend/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "../backend",
+        "to": "backend"
+      }
+    ],
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.productivity",
+      "icon": "renderer/assets/iconTemplate.png"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "renderer/assets/iconTemplate.png"
+    },
+    "linux": {
+      "target": "AppImage"
+    }
   }
 }

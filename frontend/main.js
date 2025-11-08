@@ -12,10 +12,39 @@ const {
 } = require("electron");
 const path = require("path");
 const fs = require("fs");
+const { spawn } = require("child_process");
+const { ensurePython, installDeps } = require("./utils/setupBackend");
 
 let win;
 let tray = null;
 let isBubbleMode = true;
+let backendProcess = null;
+
+// ----------------------
+// 🚀 Auto-start Backend (with Python check & setup)
+// ----------------------
+function startBackend() {
+  const backendPath = path.join(__dirname, "../backend");
+
+  try {
+    console.log("🧠 Checking Python environment...");
+    const pythonCmd = ensurePython(); // Auto-installs if missing
+    installDeps(pythonCmd); // Installs requirements.txt if needed
+
+    console.log(`🚀 Starting backend server using ${pythonCmd}...`);
+    backendProcess = spawn(
+      pythonCmd,
+      ["-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", "8000"],
+      { cwd: backendPath, shell: true }
+    );
+
+    backendProcess.stdout.on("data", (data) => console.log(`[Backend]: ${data}`));
+    backendProcess.stderr.on("data", (data) => console.error(`[Backend ERROR]: ${data}`));
+    backendProcess.on("close", (code) => console.log(`⚙️ Backend exited with code ${code}`));
+  } catch (error) {
+    console.error("❌ Failed to start backend:", error);
+  }
+}
 
 // ----------------------
 // ✅ Create Main Window
@@ -32,7 +61,7 @@ function createWindow() {
     vibrancy: "under-window",
     backgroundColor: "#00000000",
     hasShadow: true,
-    show: false, // start hidden, fade in smoothly
+    show: false, // start hidden
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       nodeIntegration: false,
@@ -45,16 +74,7 @@ function createWindow() {
   win.once("ready-to-show", () => {
     setTimeout(() => enterBubbleMode(), 250);
     createTray();
-
-    // Fade-in animation
-    let opacity = 0;
-    win.setOpacity(opacity);
-    win.show();
-    const fade = setInterval(() => {
-      opacity += 0.1;
-      win.setOpacity(opacity);
-      if (opacity >= 1) clearInterval(fade);
-    }, 25);
+    fadeInWindow();
   });
 
   win.on("close", (e) => {
@@ -66,7 +86,21 @@ function createWindow() {
 }
 
 // ----------------------
-// ✅ Tray (menu bar icon)
+// 🎨 Smooth Fade-In Animation
+// ----------------------
+function fadeInWindow() {
+  let opacity = 0;
+  win.setOpacity(opacity);
+  win.show();
+  const fade = setInterval(() => {
+    opacity += 0.1;
+    win.setOpacity(opacity);
+    if (opacity >= 1) clearInterval(fade);
+  }, 25);
+}
+
+// ----------------------
+// 🧊 Tray (menu bar icon)
 // ----------------------
 function createTray() {
   const iconPath = path.join(__dirname, "renderer", "assets", "iconTemplate.png");
@@ -81,29 +115,24 @@ function createTray() {
     if (trayImage.isEmpty()) throw new Error("Invalid icon format");
 
     tray = new Tray(trayImage);
+    tray.setToolTip("Local AI Assistant");
 
     const contextMenu = Menu.buildFromTemplate([
       { label: "Show Assistant", click: showWindow },
       { label: "Voice Command", click: triggerVoiceMode },
       { type: "separator" },
       {
-        label: "Quit Truly AI",
+        label: "Quit Local AI",
         click: () => {
           app.isQuiting = true;
+          if (backendProcess) backendProcess.kill("SIGINT");
           app.quit();
         },
       },
     ]);
 
-    tray.setToolTip("Truly AI Assistant");
     tray.setContextMenu(contextMenu);
-
-    tray.on("click", () => {
-      if (!win) return;
-      if (win.isVisible()) win.hide();
-      else showWindow();
-    });
-
+    tray.on("click", () => (win.isVisible() ? win.hide() : showWindow()));
     console.log("✅ Tray created successfully.");
   } catch (err) {
     console.error("❌ Tray creation failed:", err);
@@ -111,7 +140,7 @@ function createTray() {
 }
 
 // ----------------------
-// ✅ Window Controls
+// 🪟 Window Controls
 // ----------------------
 function showWindow() {
   if (!win) return;
@@ -137,7 +166,7 @@ function triggerVoiceMode() {
 }
 
 // ----------------------
-// ✅ Bubble Mode Logic
+// 💬 Bubble Mode Logic
 // ----------------------
 function enterBubbleMode() {
   if (!win) return;
@@ -147,7 +176,7 @@ function enterBubbleMode() {
   win.setPosition(width - 120, height - 120);
   win.webContents.send("enter-bubble-mode");
   win.setAlwaysOnTop(true, "floating");
-  win.showInactive(); // non-focused bubble
+  win.showInactive();
 }
 
 function exitBubbleMode() {
@@ -167,41 +196,24 @@ function toggleBubbleMode() {
 }
 
 // ----------------------
-// ✅ IPC from Renderer
+// 📡 IPC Communication
 // ----------------------
-ipcMain.on("toggle-hide", () => {
-  if (!win) return;
-  if (win.isVisible()) hideWindow();
-  else showWindow();
-});
-
-// Dragging in bubble mode
-ipcMain.on("bubble-drag-start", (event, pos) => {
-  event.returnValue = true;
-});
-
+ipcMain.on("toggle-hide", () => (win.isVisible() ? hideWindow() : showWindow()));
+ipcMain.on("bubble-drag-start", (event) => (event.returnValue = true));
 ipcMain.on("bubble-drag-move", (event, pos) => {
-  if (isBubbleMode && win) {
-    win.setPosition(Math.round(pos.x - 46), Math.round(pos.y - 46));
-  }
+  if (isBubbleMode && win) win.setPosition(Math.round(pos.x - 46), Math.round(pos.y - 46));
 });
-
 ipcMain.on("bubble-drag-end", () => {});
 
 // ----------------------
-// ✅ App Lifecycle + Shortcuts
+// 🧠 App Lifecycle + Shortcuts
 // ----------------------
 app.whenReady().then(() => {
+  startBackend();
   createWindow();
 
-  const toggleShortcut =
-    process.platform === "darwin"
-      ? "CommandOrControl+Shift+A" // changed to avoid Spotlight conflict
-      : "Control+Shift+A";
-  const voiceShortcut =
-    process.platform === "darwin"
-      ? "CommandOrControl+Shift+M"
-      : "Control+Shift+M";
+  const toggleShortcut = process.platform === "darwin" ? "CommandOrControl+Shift+A" : "Control+Shift+A";
+  const voiceShortcut = process.platform === "darwin" ? "CommandOrControl+Shift+M" : "Control+Shift+M";
 
   const toggleSuccess = globalShortcut.register(toggleShortcut, toggleBubbleMode);
   const voiceSuccess = globalShortcut.register(voiceShortcut, triggerVoiceMode);
@@ -212,7 +224,10 @@ app.whenReady().then(() => {
   if (voiceSuccess) console.log(`🎙️ Voice shortcut registered: ${voiceShortcut}`);
   else console.warn(`⚠️ Failed to register: ${voiceShortcut}`);
 
-  app.on("will-quit", () => globalShortcut.unregisterAll());
+  app.on("will-quit", () => {
+    globalShortcut.unregisterAll();
+    if (backendProcess) backendProcess.kill("SIGINT");
+  });
 });
 
 app.on("window-all-closed", () => {
